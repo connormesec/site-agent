@@ -1,0 +1,40 @@
+# Builds site-agent.zip (with vendor/) and attaches it to each published release.
+# The plugin's updater (includes/class-site-agent-updater.php) installs that asset.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the plugin version matches the tag
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          grep -q "^ \* Version: *${TAG}$" site-agent.php && grep -q "'SITE_AGENT_VERSION', '${TAG}'" site-agent.php \
+            || { echo "site-agent.php version does not match tag ${TAG}"; exit 1; }
+
+      - name: Install production dependencies
+        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+
+      - name: Lint PHP
+        run: find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+
+      - name: Build site-agent.zip
+        run: |
+          mkdir -p build/site-agent
+          rsync -a --exclude .git --exclude .github --exclude build --exclude tests --exclude .gitignore ./ build/site-agent/
+          test -f build/site-agent/vendor/autoload_packages.php
+          cd build && zip -qr site-agent.zip site-agent
+
+      - name: Attach to the release
+        run: gh release upload "$GITHUB_REF_NAME" build/site-agent.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
